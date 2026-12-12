@@ -63,12 +63,13 @@
         </div>
       </header>
 
-      <nav class="bg-white shadow-sm">
-        <div class="max-w-3xl mx-auto flex text-center text-sm text-gray-600">
-          <button onclick="switchTab('pos')" id="tab-pos" class="flex-1 py-3 tab-active">🛒 ขายสินค้า</button>
-          <button onclick="switchTab('ar')" id="tab-ar" class="flex-1 py-3">💳 รับชำระหนี้</button>
-          <button onclick="switchTab('orders')" id="tab-orders" class="flex-1 py-3">📄 บิลของฉัน</button>
-          <button onclick="switchTab('stock')" id="tab-stock" class="flex-1 py-3 hidden">📦 สต็อก</button>
+      <nav class="bg-white shadow-sm overflow-x-auto">
+        <div class="max-w-3xl mx-auto flex text-center text-xs sm:text-sm text-gray-600">
+          <button onclick="switchTab('pos')" id="tab-pos" class="flex-1 py-3 px-2 whitespace-nowrap tab-active">🛒 ขายสินค้า</button>
+          <button onclick="switchTab('ar')" id="tab-ar" class="flex-1 py-3 px-2 whitespace-nowrap">💳 รับชำระหนี้</button>
+          <button onclick="switchTab('orders')" id="tab-orders" class="flex-1 py-3 px-2 whitespace-nowrap">📄 บิลของฉัน</button>
+          <button onclick="switchTab('stock')" id="tab-stock" class="flex-1 py-3 px-2 whitespace-nowrap hidden">📦 สต็อก</button>
+          <button onclick="switchTab('users')" id="tab-users" class="flex-1 py-3 px-2 whitespace-nowrap hidden">👥 ผู้ใช้</button>
         </div>
       </nav>
     </div>
@@ -178,6 +179,20 @@
           <div id="stockList" class="space-y-2 max-h-[65vh] overflow-y-auto pr-1"></div>
         </div>
       </section>
+
+      <!-- ==================== TAB 5: จัดการผู้ใช้ (เฉพาะ admin) ==================== -->
+      <section id="view-users" class="hidden space-y-3">
+        <div class="bg-white p-4 rounded-xl shadow-sm space-y-3">
+          <div class="flex justify-between items-center">
+            <h2 class="font-bold text-gray-800">👥 จัดการผู้ใช้งานและรหัส PIN</h2>
+            <div class="flex gap-1.5">
+              <button onclick="loadUsers()" class="text-xs bg-gray-100 border px-2.5 py-1.5 rounded-lg">🔄</button>
+              <button onclick="openUserModal()" class="text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg font-semibold">+ เพิ่มผู้ใช้</button>
+            </div>
+          </div>
+          <div id="usersList" class="space-y-2"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -198,9 +213,9 @@
   </div>
 
   <script>
-    const GAS_URL = 'https://script.google.com/macros/s/AKfycbwY10bKsKz5ABzF9KM2R4nOO3dTUVIge5XiW7m23qcGpLXv4MmOzBI3Molcfj_ejYMQ/exec';
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbxf5RMhuxPivSR4QevPt_AWq_6Xd44gYPWxkXsLc8wwXZF3Mw9hf5jNKJLFj7ohq0hb/exec';
 
-    let state = { user: null, products: [], customers: [], cart: [], isSubmitting: false };
+    let state = { user: null, products: [], customers: [], users: [], cart: [], isSubmitting: false };
     let html5QrCode = null;
     let isScannerRunning = false;
 
@@ -259,6 +274,7 @@
       document.getElementById('tab-ar').classList.toggle('hidden', isStockOnly);
       document.getElementById('tab-orders').classList.toggle('hidden', isStockOnly);
       document.getElementById('tab-stock').classList.toggle('hidden', role === 'sale');
+      document.getElementById('tab-users').classList.toggle('hidden', role !== 'admin');
 
       switchTab(isStockOnly ? 'stock' : 'pos');
       initApp();
@@ -297,16 +313,17 @@
     }
 
     function switchTab(tab) {
-      ['pos', 'ar', 'orders', 'stock'].forEach(t => {
+      ['pos', 'ar', 'orders', 'stock', 'users'].forEach(t => {
         document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
         document.getElementById('tab-' + t).classList.toggle('tab-active', t === tab);
       });
       if (tab === 'ar') loadAR();
       if (tab === 'orders') loadOrders();
       if (tab === 'stock') renderStockList();
+      if (tab === 'users') loadUsers();
     }
 
-    // ==================== VOICE ORDERING (ภาษาไทย) ====================
+    // ==================== VOICE ORDERING ====================
 
     function startVoiceOrder() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -680,7 +697,7 @@
       }
     }
 
-    // ==================== STOCK MANAGEMENT (admin / stock) ====================
+    // ==================== STOCK MANAGEMENT ====================
 
     function renderStockList() {
       const box = document.getElementById('stockList');
@@ -749,6 +766,103 @@
           Swal.fire('สำเร็จ', `${r.product_name}<br>สต็อกเดิม ${r.before} → ใหม่ <b>${r.after}</b>`, 'success');
           await initApp();
           renderStockList();
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    }
+
+    // ==================== USER MANAGEMENT (เฉพาะ admin) ====================
+
+    async function loadUsers() {
+      const box = document.getElementById('usersList');
+      box.innerHTML = '<p class="text-center text-gray-400 text-sm py-6">กำลังโหลดรายชื่อผู้ใช้...</p>';
+      try {
+        const rows = await callApi('getUsers', { username: currentUser() });
+        state.users = rows;
+        if (!rows.length) {
+          box.innerHTML = '<p class="text-center text-gray-400 text-sm py-6">ยังไม่มีผู้ใช้งาน</p>';
+          return;
+        }
+        box.innerHTML = rows.map(u => {
+          const roleColor = u.role === 'admin' ? 'bg-purple-100 text-purple-700' : (u.role === 'stock' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700');
+          const statusBadge = u.active ? '<span class="text-green-600 font-semibold">● ใช้งานได้</span>' : '<span class="text-red-500 font-semibold">● ระงับสิทธิ์</span>';
+          return `
+            <div class="border rounded-lg p-3 flex justify-between items-center bg-gray-50 text-sm">
+              <div>
+                <div class="font-bold text-gray-800">${u.displayName} <span class="text-xs font-normal text-gray-500">(@${u.username})</span></div>
+                <div class="text-xs mt-0.5 flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-full font-semibold uppercase ${roleColor}">${u.role}</span>
+                  ${statusBadge}
+                </div>
+              </div>
+              <button onclick="openUserModal('${u.username}')" class="bg-gray-800 text-white text-xs px-3 py-1.5 rounded-lg font-semibold shrink-0">
+                แก้ไข / PIN
+              </button>
+            </div>`;
+        }).join('');
+      } catch (err) {
+        showErr(err);
+      }
+    }
+
+    function openUserModal(targetUsername = '') {
+      const u = targetUsername ? state.users.find(x => x.username === targetUsername) : null;
+      const isEdit = !!u;
+
+      Swal.fire({
+        title: isEdit ? `แก้ไขผู้ใช้: ${u.username}` : '➕ เพิ่มผู้ใช้งานใหม่',
+        html: `
+          <div class="text-left text-sm space-y-2.5">
+            <div>
+              <label class="text-xs text-gray-600">ชื่อผู้ใช้สำหรับล็อกอิน (ภาษาอังกฤษ)</label>
+              <input id="uName" type="text" value="${isEdit ? u.username : ''}" ${isEdit ? 'disabled class="w-full border rounded p-2 bg-gray-100"' : 'class="w-full border rounded p-2" placeholder="เช่น sale03"'}>
+            </div>
+            <div>
+              <label class="text-xs text-gray-600">ชื่อที่แสดงบนแอป</label>
+              <input id="uDisplay" type="text" value="${isEdit ? u.displayName : ''}" class="w-full border rounded p-2" placeholder="เช่น วิชัย (ฝ่ายขาย)">
+            </div>
+            <div>
+              <label class="text-xs text-gray-600">สถานะสิทธิ์</label>
+              <select id="uRole" class="w-full border rounded p-2">
+                <option value="sale" ${isEdit && u.role === 'sale' ? 'selected' : ''}>sale (พนักงานขาย)</option>
+                <option value="stock" ${isEdit && u.role === 'stock' ? 'selected' : ''}>stock (จัดการสต็อกเท่านั้น)</option>
+                <option value="admin" ${isEdit && u.role === 'admin' ? 'selected' : ''}>admin (ผู้ดูแลระบบทั้งหมด)</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-xs text-gray-600">รหัส PIN ${isEdit ? '(เว้นว่างไว้ถ้าไม่ต้องการเปลี่ยน)' : '(จำเป็น)'}</label>
+              <input id="uPin" type="password" inputmode="numeric" class="w-full border rounded p-2" placeholder="กรอกตัวเลข PIN ใหม่">
+            </div>
+            <label class="flex items-center gap-2 pt-1">
+              <input id="uActive" type="checkbox" ${!isEdit || u.active ? 'checked' : ''} class="rounded">
+              <span>เปิดใช้งานบัญชีนี้ (เอาติ๊กออกเพื่อระงับสิทธิ์)</span>
+            </label>
+          </div>`,
+        showCancelButton: true,
+        confirmButtonText: 'บันทึก',
+        cancelButtonText: 'ยกเลิก',
+        preConfirm: () => {
+          const username = document.getElementById('uName').value.trim();
+          const pin = document.getElementById('uPin').value.trim();
+          if (!username) { Swal.showValidationMessage('กรุณากรอกชื่อผู้ใช้'); return false; }
+          if (!isEdit && !pin) { Swal.showValidationMessage('ผู้ใช้ใหม่ต้องกำหนดรหัส PIN'); return false; }
+          return {
+            adminUser: currentUser(),
+            username,
+            displayName: document.getElementById('uDisplay').value.trim() || username,
+            role: document.getElementById('uRole').value,
+            pin,
+            active: document.getElementById('uActive').checked
+          };
+        }
+      }).then(async res => {
+        if (!res.isConfirmed) return;
+        Swal.fire({ title: 'กำลังบันทึก...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const r = await callApi('saveUser', res.value);
+          Swal.fire('สำเร็จ', r.message, 'success');
+          loadUsers();
         } catch (err) {
           showErr(err);
         }
