@@ -198,9 +198,6 @@
   </div>
 
   <script>
-    // ========================================================
-    // ⚠️ วาง URL ของ Google Apps Script Web App (/exec) ที่นี่
-    // ========================================================
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbxf5RMhuxPivSR4QevPt_AWq_6Xd44gYPWxkXsLc8wwXZF3Mw9hf5jNKJLFj7ohq0hb/exec';
 
     let state = { user: null, products: [], customers: [], cart: [], isSubmitting: false };
@@ -285,8 +282,482 @@
 
       Swal.fire({ title: 'กำลังโหลดข้อมูล...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
       try {
-        const
+        const [prods, custs] = await Promise.all([
+          callApi('getProducts', { username: user }),
+          callApi('getCustomers', { username: user })
+        ]);
+        state.products = prods;
+        state.customers = custs;
+        renderCustomers();
+        renderStockList();
+        Swal.close();
+      } catch (err) {
+        showErr(err);
+      }
+    }
 
+    function switchTab(tab) {
+      ['pos', 'ar', 'orders', 'stock'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('tab-' + t).classList.toggle('tab-active', t === tab);
+      });
+      if (tab === 'ar') loadAR();
+      if (tab === 'orders') loadOrders();
+      if (tab === 'stock') renderStockList();
+    }
+
+    // ==================== VOICE ORDERING (ภาษาไทย) ====================
+
+    function startVoiceOrder() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        return Swal.fire('ไม่รองรับเสียง', 'เบราว์เซอร์นี้ไม่รองรับการสั่งด้วยเสียง กรุณาใช้ Chrome หรือ Safari', 'warning');
+      }
+
+      const btn = document.getElementById('btnVoice');
+      const statusEl = document.getElementById('voiceStatus');
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'th-TH';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      btn.classList.add('mic-recording');
+      btn.innerText = '🔴 ฟังอยู่...';
+      statusEl.classList.remove('hidden');
+      statusEl.innerText = '🎤 พูดชื่อสินค้า จำนวน และหน่วย เช่น "เมจิจืด 2 ลัง"';
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript.trim();
+        statusEl.innerText = `🗣️ ได้ยินว่า: "${transcript}"`;
+        parseAndAddVoiceOrder(transcript);
+      };
+      recognition.onerror = () => {
+        statusEl.innerText = '⚠️ ไม่ได้ยินเสียง กรุณากดอนุญาตไมโครโฟนแล้วลองใหม่';
+      };
+      recognition.onend = () => {
+        btn.classList.remove('mic-recording');
+        btn.innerText = '🎤 พูด';
+      };
+      recognition.start();
+    }
+
+    function parseAndAddVoiceOrder(text) {
+      const thaiNums = { 'หนึ่ง': 1, 'สอง': 2, 'สาม': 3, 'สี่': 4, 'ห้า': 5, 'หก': 6, 'เจ็ด': 7, 'แปด': 8, 'เก้า': 9, 'สิบ': 10 };
+      let clean = text.toLowerCase();
+      Object.keys(thaiNums).forEach(k => { clean = clean.replace(new RegExp(k, 'g'), thaiNums[k]); });
+
+      const numMatch = clean.match(/(\d+)/);
+      const qty = numMatch ? Number(numMatch[1]) : 1;
+
+      const unitKeywords = ['ลัง', 'แพ็ค', 'แพค', 'โหล', 'ถาด', 'กล่อง', 'ขวด', 'ถ้วย', 'ชิ้น'];
+      let spokenUnit = '';
+      for (const u of unitKeywords) {
+        if (clean.includes(u)) { spokenUnit = (u === 'แพค') ? 'แพ็ค' : u; break; }
+      }
+
+      let keyword = clean.replace(/\d+/g, '').replace(/(ลัง|แพ็ค|แพค|โหล|ถาด|กล่อง|ขวด|ถ้วย|ชิ้น|เอา|ขอ|สั่ง)/g, '').trim();
+      const matched = state.products.find(p => {
+        const hay = (p.name + ' ' + (p.aliases || '')).toLowerCase();
+        return keyword && (hay.includes(keyword) || keyword.split(/\s+/).every(w => w.length > 1 && hay.includes(w)));
+      });
+
+      if (!matched) {
+        document.getElementById('searchInput').value = keyword || text;
+        renderProducts();
+        return Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `ค้นหา "${keyword || text}" ให้แล้ว`, showConfirmButton: false, timer: 2000 });
+      }
+
+      const unit = (spokenUnit && matched.unitFactors && matched.unitFactors[spokenUnit]) ? spokenUnit : (matched.baseUnit || 'ชิ้น');
+      const factor = Number((matched.unitFactors && matched.unitFactors[unit]) || 1);
+      const existing = state.cart.find(x => x.barcode === matched.barcode && x.unit === unit);
+      if (existing) existing.qty += qty;
+      else state.cart.push({ barcode: matched.barcode, name: matched.name, unit, factor, qty, product: matched });
+      renderCart();
+
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `เพิ่ม ${matched.name} ${qty} ${unit}`, showConfirmButton: false, timer: 1800 });
+    }
+
+    // ==================== BARCODE SCANNER ====================
+
+    function openScanner() {
+      document.getElementById('scannerModal').classList.remove('hidden');
+      if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 250, height: 140 } },
+        onScanSuccess,
+        () => {}
+      ).then(() => { isScannerRunning = true; })
+       .catch(() => {
+         closeScanner();
+         Swal.fire('เปิดกล้องไม่ได้', 'กรุณากดอนุญาตสิทธิ์กล้องในเบราว์เซอร์', 'warning');
+       });
+    }
+
+    function closeScanner() {
+      document.getElementById('scannerModal').classList.add('hidden');
+      if (html5QrCode && isScannerRunning) {
+        isScannerRunning = false;
+        html5QrCode.stop().catch(() => {});
+      }
+    }
+
+    function onScanSuccess(decodedText) {
+      const code = String(decodedText).trim();
+      closeScanner();
+      const p = state.products.find(x => x.barcode === code);
+      if (!p) {
+        document.getElementById('searchInput').value = code;
+        renderProducts();
+        return Swal.fire('ไม่พบสินค้า', `ไม่พบบาร์โค้ด ${code} ในระบบ`, 'warning');
+      }
+      const unit = p.baseUnit || 'ชิ้น';
+      const factor = Number((p.unitFactors && p.unitFactors[unit]) || 1);
+      const existing = state.cart.find(x => x.barcode === p.barcode && x.unit === unit);
+      if (existing) existing.qty += 1;
+      else state.cart.push({ barcode: p.barcode, name: p.name, unit, factor, qty: 1, product: p });
+      renderCart();
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `เพิ่ม ${p.name} (+1 ${unit})`, showConfirmButton: false, timer: 1500 });
+    }
+
+    // ==================== POS & CART ====================
+
+    function renderCustomers() {
+      const sel = document.getElementById('customerSelect');
+      sel.innerHTML = state.customers.map(c =>
+        `<option value="${c.customer_id}">${c.customer_id} - ${c.name} (${c.customer_tier})</option>`
+      ).join('');
+      onCustomerChange();
+    }
+
+    function onCustomerChange() {
+      const cid = document.getElementById('customerSelect').value;
+      const c = state.customers.find(x => x.customer_id === cid);
+      if (!c) return;
+      document.getElementById('tierSelect').value = c.customer_tier || 'ปลีก';
+      document.getElementById('paymentSelect').value = c.customer_tier === 'เครดิต' ? 'เครดิต' : 'เงินสด';
+      const info = c.credit_limit > 0
+        ? `วงเงิน: ${c.credit_limit.toLocaleString()} ฿ | ค้างชำระ: <b class="text-red-600">${c.outstanding_balance.toLocaleString()} ฿</b> (เครดิต ${c.credit_days} วัน)`
+        : `ลูกค้าเงินสด/โอน`;
+      document.getElementById('customerCreditInfo').innerHTML = info;
+      renderProducts();
+      renderCart();
+    }
+
+    function getBasePrice(p, tier) {
+      if (tier === 'ปลีก') return p.priceRetail;
+      if (tier === 'สมาชิก') return p.priceMember;
+      if (tier === 'เครดิต') return p.priceCredit;
+      return p.priceSale;
+    }
+
+    function renderProducts() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const tier = document.getElementById('tierSelect').value;
+      const filtered = state.products.filter(p =>
+        !q || p.name.toLowerCase().includes(q) || p.barcode.includes(q) || (p.aliases || '').toLowerCase().includes(q)
+      ).slice(0, 30);
+
+      const box = document.getElementById('productList');
+      if (!filtered.length) {
+        box.innerHTML = '<p class="text-center text-gray-400 text-sm py-4 col-span-2">ไม่พบสินค้า</p>';
+        return;
+      }
+
+      box.innerHTML = filtered.map(p => {
+        const price = getBasePrice(p, tier);
+        const costTag = typeof p.cost === 'number' ? `<span class="text-[11px] text-amber-600 ml-1">(ทุน ${p.cost})</span>` : '';
+        const units = Object.keys(p.unitFactors || { [p.baseUnit]: 1 });
+        const unitOpts = units.map(u => `<option value="${u}">${u} (x${p.unitFactors[u]})</option>`).join('');
+
+        return `
+          <div class="border rounded-lg p-2.5 flex flex-col justify-between bg-gray-50">
+            <div>
+              <div class="font-semibold text-sm text-gray-800">${p.name}</div>
+              <div class="text-xs text-gray-500">สต็อก: <b>${p.stock}</b> ${p.baseUnit} | ราคา${tier}: <b class="text-blue-700">${price} ฿</b>${costTag}</div>
+            </div>
+            <div class="flex items-center gap-1.5 mt-2">
+              <select id="unit-${p.barcode}" class="border rounded px-1.5 py-1 text-xs bg-white flex-1">${unitOpts}</select>
+              <input type="number" id="qty-${p.barcode}" value="1" min="1" class="border rounded px-1.5 py-1 text-xs w-14 text-center bg-white">
+              <button onclick="addToCart('${p.barcode}')" class="bg-blue-600 text-white text-xs px-2.5 py-1.5 rounded font-semibold">+ เพิ่ม</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function addToCart(barcode) {
+      const p = state.products.find(x => x.barcode === barcode);
+      if (!p) return;
+      const unit = document.getElementById('unit-' + barcode).value;
+      const qty = Number(document.getElementById('qty-' + barcode).value || 1);
+      if (qty <= 0) return;
+
+      const factor = Number((p.unitFactors && p.unitFactors[unit]) || 1);
+      const existing = state.cart.find(x => x.barcode === barcode && x.unit === unit);
+      if (existing) existing.qty += qty;
+      else state.cart.push({ barcode, name: p.name, unit, factor, qty, product: p });
+      renderCart();
+    }
+
+    function removeFromCart(idx) { state.cart.splice(idx, 1); renderCart(); }
+    function clearCart() { state.cart = []; renderCart(); }
+
+    function renderCart() {
+      const tier = document.getElementById('tierSelect').value;
+      const useVat = document.getElementById('vatToggle').checked;
+      document.getElementById('cartCount').innerText = state.cart.length;
+
+      const box = document.getElementById('cartItems');
+      if (!state.cart.length) {
+        box.innerHTML = '<p class="text-gray-400 text-center py-2">ยังไม่มีสินค้าในตะกร้า</p>';
+        document.getElementById('cartTotalDisplay').innerText = '0.00 ฿';
+        return;
+      }
+
+      let subtotal = 0;
+      box.innerHTML = state.cart.map((it, idx) => {
+        const unitPrice = getBasePrice(it.product, tier) * it.factor;
+        const lineTotal = unitPrice * it.qty;
+        subtotal += lineTotal;
+        return `
+          <div class="flex justify-between items-center bg-gray-50 p-2 rounded-lg">
+            <div>
+              <div class="font-semibold text-gray-800">${it.name}</div>
+              <div class="text-xs text-gray-500">${it.qty} ${it.unit} (${it.qty * it.factor} ${it.product.baseUnit}) x ${unitPrice.toLocaleString()} ฿</div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-gray-800">${lineTotal.toLocaleString()} ฿</span>
+              <button onclick="removeFromCart(${idx})" class="text-red-500 text-xs px-1.5">✕</button>
+            </div>
+          </div>`;
+      }).join('');
+
+      const total = useVat ? subtotal * 1.07 : subtotal;
+      document.getElementById('cartTotalDisplay').innerText = total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ฿';
+    }
+
+    async function submitOrder() {
+      if (state.isSubmitting) return;
+      if (!state.cart.length) return Swal.fire('ตะกร้าว่าง', 'กรุณาเพิ่มสินค้าก่อนเปิดบิล', 'warning');
+
+      state.isSubmitting = true;
+      const btn = document.getElementById('btnSubmitOrder');
+      btn.disabled = true;
+      btn.innerText = '⏳ กำลังบันทึกบิล...';
+
+      try {
+        const res = await callApi('createOrder', {
+          username: currentUser(),
+          idempotency_key: 'GH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+          customer_id: document.getElementById('customerSelect').value,
+          price_tier: document.getElementById('tierSelect').value,
+          payment_type: document.getElementById('paymentSelect').value,
+          vat_rate: document.getElementById('vatToggle').checked ? 0.07 : 0,
+          note: document.getElementById('orderNote').value.trim(),
+          items: state.cart.map(it => ({ barcode: it.barcode, qty: it.qty, unit: it.unit }))
+        });
+
+        if (!res.ok) return Swal.fire('แจ้งเตือน', res.message || 'บันทึกไม่สำเร็จ', 'warning');
+        Swal.fire({
+          icon: 'success',
+          title: 'เปิดบิลสำเร็จ!',
+          html: `เลขที่บิล: <b>${res.order_id}</b><br>ยอดสุทธิ: <b>${res.grand_total.toLocaleString()} บาท</b><br>สถานะ: ${res.payment_status}`
+        });
+        document.getElementById('orderNote').value = '';
+        initApp();
+      } catch (err) {
+        showErr(err);
+      } finally {
+        state.isSubmitting = false;
+        btn.disabled = false;
+        btn.innerText = '✅ ยืนยันเปิดบิลขาย';
+      }
+    }
+
+    // ==================== AR & ORDERS ====================
+
+    async function loadAR() {
+      const box = document.getElementById('arList');
+      box.innerHTML = '<p class="text-center text-gray-400 text-sm py-6">กำลังโหลด...</p>';
+      try {
+        const rows = await callApi('getMyAR', { username: currentUser() });
+        if (!rows.length) {
+          box.innerHTML = '<p class="text-center text-gray-400 text-sm py-8">ไม่มีรายการลูกหนี้</p>';
+          return;
+        }
+        box.innerHTML = rows.slice().reverse().map(r => {
+          const badge = r.status === 'ชำระครบ' ? 'bg-green-100 text-green-700' : (r.status === 'ชำระบางส่วน' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700');
+          const payBtn = r.balance > 0
+            ? `<button onclick="openPayModal('${r.ar_id}', '${r.customer_name}', ${r.balance})" class="bg-green-600 text-white text-xs px-3 py-1.5 rounded-lg font-semibold">💵 รับชำระ</button>`
+            : '';
+          return `
+            <div class="bg-white p-3.5 rounded-xl shadow-sm space-y-1.5 text-sm">
+              <div class="flex justify-between items-start">
+                <div>
+                  <div class="font-bold text-gray-800">${r.customer_name}</div>
+                  <div class="text-xs text-gray-500">${r.ar_id} • บิล ${r.order_id} • ผู้ขาย: ${r.salesperson}</div>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-semibold ${badge}">${r.status}</span>
+              </div>
+              <div class="flex justify-between items-center pt-1 border-t text-xs">
+                <div>
+                  ครบกำหนด: <b>${r.due_date}</b><br>
+                  ยอดรวม ${r.total_amount.toLocaleString()} | จ่ายแล้ว ${r.paid_amount.toLocaleString()} | คงเหลือ <b class="text-red-600 text-sm">${r.balance.toLocaleString()} ฿</b>
+                </div>
+                ${payBtn}
+              </div>
+            </div>`;
+        }).join('');
+      } catch (err) {
+        showErr(err);
+      }
+    }
+
+    function openPayModal(arId, custName, balance) {
+      Swal.fire({
+        title: `รับชำระหนี้ (${arId})`,
+        html: `
+          <div class="text-left text-sm space-y-2">
+            <div>ลูกค้า: <b>${custName}</b> (ค้าง ${balance.toLocaleString()} ฿)</div>
+            <input id="payAmount" type="number" value="${balance}" max="${balance}" class="w-full border rounded p-2" placeholder="จำนวนเงินที่รับ">
+            <select id="payMethod" class="w-full border rounded p-2">
+              <option value="โอน">โอนเงิน</option>
+              <option value="เงินสด">เงินสด</option>
+              <option value="เช็ค">เช็ค</option>
+            </select>
+            <input id="payNote" type="text" class="w-full border rounded p-2" placeholder="หมายเหตุ / เลขที่อ้างอิงสลิป">
+          </div>`,
+        showCancelButton: true,
+        confirmButtonText: 'บันทึกรับเงิน',
+        cancelButtonText: 'ยกเลิก',
+        preConfirm: () => {
+          const amount = Number(document.getElementById('payAmount').value);
+          if (!amount || amount <= 0) Swal.showValidationMessage('กรุณาระบุจำนวนเงินให้ถูกต้อง');
+          return {
+            username: currentUser(),
+            ar_id: arId,
+            amount,
+            method: document.getElementById('payMethod').value,
+            note: document.getElementById('payNote').value.trim()
+          };
+        }
+      }).then(async res => {
+        if (!res.isConfirmed) return;
+        Swal.fire({ title: 'กำลังบันทึก...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const r = await callApi('recordPayment', res.value);
+          Swal.fire('สำเร็จ', `รับชำระเรียบร้อย คงเหลือ ${r.new_balance.toLocaleString()} ฿ (${r.status})`, 'success');
+          loadAR();
+          initApp();
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    }
+
+    async function loadOrders() {
+      const box = document.getElementById('ordersList');
+      box.innerHTML = '<p class="text-center text-gray-400 text-sm py-6">กำลังโหลด...</p>';
+      try {
+        const rows = await callApi('getMyOrders', { username: currentUser() });
+        if (!rows.length) {
+          box.innerHTML = '<p class="text-center text-gray-400 text-sm py-8">ยังไม่มีประวัติบิล</p>';
+          return;
+        }
+        box.innerHTML = rows.slice().reverse().map(r => `
+          <div class="bg-white p-3.5 rounded-xl shadow-sm text-sm flex justify-between items-center">
+            <div>
+              <div class="font-bold text-gray-800">${r.customer_name} <span class="text-xs font-normal text-blue-600">(${r.price_tier})</span></div>
+              <div class="text-xs text-gray-500">${r.order_id} • ${r.datetime} • ผู้ขาย: ${r.username}</div>
+            </div>
+            <div class="text-right">
+              <div class="font-bold text-blue-700">${r.grand_total.toLocaleString()} ฿</div>
+              <div class="text-xs text-gray-500">${r.payment_type} (${r.payment_status})</div>
+            </div>
+          </div>`).join('');
+      } catch (err) {
+        showErr(err);
+      }
+    }
+
+    // ==================== STOCK MANAGEMENT (admin / stock) ====================
+
+    function renderStockList() {
+      const box = document.getElementById('stockList');
+      if (!box) return;
+      const q = (document.getElementById('stockSearch').value || '').trim().toLowerCase();
+      const filtered = state.products.filter(p =>
+        !q || p.name.toLowerCase().includes(q) || p.barcode.includes(q)
+      ).slice(0, 40);
+
+      if (!filtered.length) {
+        box.innerHTML = '<p class="text-center text-gray-400 text-sm py-4">ไม่พบสินค้า</p>';
+        return;
+      }
+      box.innerHTML = filtered.map(p => `
+        <div class="border rounded-lg p-3 flex justify-between items-center bg-gray-50 text-sm">
+          <div>
+            <div class="font-bold text-gray-800">${p.name}</div>
+            <div class="text-xs text-gray-500">${p.barcode} • คงเหลือ: <b class="text-blue-700 text-sm">${p.stock}</b> ${p.baseUnit}</div>
+          </div>
+          <button onclick="openStockModal('${p.barcode}')" class="bg-blue-600 text-white text-xs px-3 py-2 rounded-lg font-semibold shrink-0">
+            รับเข้า / ปรับยอด
+          </button>
+        </div>`).join('');
+    }
+
+    function openStockModal(barcode) {
+      const p = state.products.find(x => x.barcode === barcode);
+      if (!p) return;
+      const units = Object.keys(p.unitFactors || { [p.baseUnit]: 1 });
+      const unitOpts = units.map(u => `<option value="${u}">${u} (x${p.unitFactors[u]})</option>`).join('');
+
+      Swal.fire({
+        title: p.name,
+        html: `
+          <div class="text-left text-sm space-y-2">
+            <div>คงเหลือปัจจุบัน: <b>${p.stock} ${p.baseUnit}</b></div>
+            <select id="stkMode" class="w-full border rounded p-2">
+              <option value="receive">➕ รับเข้าสต็อก</option>
+              <option value="out">➖ เบิกออก / ของเสีย</option>
+              <option value="adjust">✏️ ปรับยอดคงเหลือจริง (=)</option>
+            </select>
+            <div class="flex gap-2">
+              <input id="stkQty" type="number" min="0" value="1" class="w-1/2 border rounded p-2" placeholder="จำนวน">
+              <select id="stkUnit" class="w-1/2 border rounded p-2">${unitOpts}</select>
+            </div>
+            <input id="stkRef" type="text" class="w-full border rounded p-2" placeholder="เลขที่ PO / อ้างอิง (ถ้ามี)">
+            <input id="stkNote" type="text" class="w-full border rounded p-2" placeholder="หมายเหตุ">
+          </div>`,
+        showCancelButton: true,
+        confirmButtonText: 'บันทึกสต็อก',
+        cancelButtonText: 'ยกเลิก',
+        preConfirm: () => ({
+          username: currentUser(),
+          barcode: p.barcode,
+          mode: document.getElementById('stkMode').value,
+          qty: Number(document.getElementById('stkQty').value),
+          unit: document.getElementById('stkUnit').value,
+          ref: document.getElementById('stkRef').value.trim(),
+          note: document.getElementById('stkNote').value.trim()
+        })
+      }).then(async res => {
+        if (!res.isConfirmed) return;
+        Swal.fire({ title: 'กำลังอัปเดตสต็อก...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+          const r = await callApi('updateStock', res.value);
+          Swal.fire('สำเร็จ', `${r.product_name}<br>สต็อกเดิม ${r.before} → ใหม่ <b>${r.after}</b>`, 'success');
+          await initApp();
+          renderStockList();
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    }
+
+    function showErr(err) {
+      Swal.fire('เกิดข้อผิดพลาด', err.message || String(err), 'error');
+    }
   </script>
 </body>
 </html>
