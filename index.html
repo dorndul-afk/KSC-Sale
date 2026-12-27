@@ -15,26 +15,56 @@
 </head>
 <body class="h-screen flex flex-col overflow-hidden">
 
+  <!-- Login Screen -->
+  <div id="login-screen" class="fixed inset-0 bg-green-600 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-5">
+      <div class="text-center">
+        <div class="w-14 h-14 bg-green-100 text-green-600 rounded-2xl flex items-center justify-center text-2xl mx-auto mb-2 font-bold">POS</div>
+        <h1 class="text-xl font-bold text-gray-800">KSC Sale POS</h1>
+        <p class="text-xs text-gray-500">เข้าสู่ระบบด้วยชื่อผู้ใช้และรหัส PIN</p>
+      </div>
+      <form onsubmit="handleLogin(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-gray-600 mb-1">ชื่อผู้ใช้ (Username)</label>
+          <input id="login-user" type="text" required autocomplete="username" placeholder="เช่น admin, noeyy"
+            class="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-600 mb-1">รหัส PIN</label>
+          <input id="login-pin" type="password" inputmode="numeric" required autocomplete="current-password" placeholder="••••••"
+            class="w-full border rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+        </div>
+        <button id="login-btn" type="submit"
+          class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-xl shadow transition">
+          เข้าสู่ระบบ
+        </button>
+      </form>
+    </div>
+  </div>
+
   <!-- Top Header (Loyverse Green) -->
   <header class="bg-green-600 text-white px-4 py-3 flex items-center justify-between shadow z-20">
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2.5">
       <span class="font-bold text-lg tracking-wide">KSC Sale POS</span>
       <span id="total-count-badge" class="text-xs bg-green-700 px-2 py-0.5 rounded-full">0 รายการ</span>
     </div>
     <div class="flex items-center gap-2">
       <!-- ปุ่มแจ้งเตือนสต็อกต่ำ -->
-      <button onclick="openLowStockModal()" class="relative bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 transition">
+      <button onclick="openLowStockModal()" class="relative bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-xs sm:text-sm flex items-center gap-1.5 transition">
         <span>⚠️ สต็อกต่ำ</span>
         <span id="low-stock-count" class="bg-red-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full">0</span>
       </button>
-      <button onclick="loadProducts()" class="bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-lg text-sm">🔄</button>
+      <button onclick="loadProducts()" title="รีเฟรชข้อมูล" class="bg-white/15 hover:bg-white/25 px-2.5 py-1.5 rounded-lg text-sm">🔄</button>
+      <button onclick="logout()" title="ออกจากระบบ" class="bg-white/15 hover:bg-red-500 px-2.5 py-1.5 rounded-lg text-xs font-medium transition">
+        <span id="user-display">ออก</span>
+      </button>
     </div>
   </header>
 
   <!-- Low Stock Alert Banner -->
   <div id="low-stock-banner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-amber-800 text-xs sm:text-sm">
     <div class="flex items-center gap-2 truncate">
-      <span class="font-bold text-red-600">แจ้งเตือนสต็อก:</span>
+      <span class="font-bold text-red-600 shrink-0">⚠️ แจ้งเตือนสต็อก:</span>
       <span id="low-stock-banner-text" class="truncate"></span>
     </div>
     <button onclick="openLowStockModal()" class="text-amber-900 font-semibold underline ml-2 shrink-0">ดูทั้งหมด</button>
@@ -50,8 +80,13 @@
         <div class="flex gap-2">
           <input id="search-input" type="text" placeholder="🔍 ค้นหาชื่อสินค้า หรือ สแกนบาร์โค้ด..."
             class="flex-1 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-            oninput="renderProducts()" />
-          <select id="stock-filter" onchange="renderProducts()" class="border rounded-lg px-2 py-2 text-sm bg-gray-50">
+            oninput="renderProducts()"
+            onkeydown="if(event.key==='Enter') handleBarcodeEnter()" />
+          <select id="tier-select" onchange="changeTier()" class="border rounded-lg px-2 py-2 text-xs sm:text-sm bg-gray-50 font-medium">
+            <option value="price">ราคาขายปกติ</option>
+            <option value="retail">ราคาปลีก</option>
+          </select>
+          <select id="stock-filter" onchange="renderProducts()" class="border rounded-lg px-2 py-2 text-xs sm:text-sm bg-gray-50">
             <option value="all">ทุกสถานะ</option>
             <option value="in">มีสต็อก</option>
             <option value="low">สต็อกต่ำ/หมด</option>
@@ -73,8 +108,12 @@
         <h2 class="font-bold text-gray-800">รายการขาย (Ticket)</h2>
         <button onclick="clearCart()" class="text-xs text-red-500 hover:underline">ล้างตะกร้า</button>
       </div>
-      <div id="cart-items-desktop" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+      <div id="cart-items-desktop" class="flex-1 overflow-y-auto p-3 space-y-2">
+        <div class="text-center text-gray-400 text-sm py-10">แตะรูปสินค้าเพื่อเพิ่มลงบิล</div>
+      </div>
       <div class="p-4 border-t bg-gray-50 space-y-3">
+        <input id="sale-note" type="text" placeholder="หมายเหตุบิล (ถ้ามี)..."
+          class="w-full border rounded-lg px-3 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-green-500" />
         <div class="flex justify-between text-base font-bold text-gray-800">
           <span>ยอดรวมสุทธิ</span>
           <span id="cart-total-desktop" class="text-green-600">฿0.00</span>
@@ -98,19 +137,86 @@
   </div>
 
   <script>
-    // ใส่ URL ของ Google Apps Script Web App ที่ Deploy แล้วตรงนี้
     const API_URL = 'https://script.google.com/macros/s/AKfycbwR3T_6F-Vk3MCdm14MGVVZRZnelhUq_vSi5C3mGy83vxdk4XnyAhHD6Q3N7OcRCpYTtQ/exec';
+    const FALLBACK_IMG = 'https://via.placeholder.com/200x200?text=No+Image';
 
+    let token = localStorage.getItem('ksc_token') || '';
+    let currentUser = JSON.parse(localStorage.getItem('ksc_user') || 'null');
     let allProducts = [];
     let activeCategory = 'ทั้งหมด';
+    let currentTier = 'price';
     let cart = [];
 
-    const FALLBACK_IMG = 'https://via.placeholder.com/200x200?text=No+Image';
+    // ฟังก์ชันกลางสำหรับเรียก Code.gs (POST JSON)
+    async function apiCall(action, data = {}) {
+      const payload = action === 'login' ? { action, ...data } : { action, token, data };
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!json.ok) {
+        if (json.error && json.error.includes('เซสชันหมดอายุ')) {
+          logout(false);
+        }
+        throw new Error(json.error || 'เกิดข้อผิดพลาดในการเชื่อมต่อ');
+      }
+      return json.data;
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const btn = document.getElementById('login-btn');
+      const username = document.getElementById('login-user').value.trim();
+      const pin = document.getElementById('login-pin').value.trim();
+      btn.disabled = true;
+      btn.textContent = 'กำลังตรวจสอบ...';
+
+      try {
+        const res = await apiCall('login', { username, pin });
+        token = res.token;
+        currentUser = res.user;
+        localStorage.setItem('ksc_token', token);
+        localStorage.setItem('ksc_user', JSON.stringify(currentUser));
+        enterApp();
+      } catch (err) {
+        Swal.fire('เข้าสู่ระบบไม่สำเร็จ', err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'เข้าสู่ระบบ';
+      }
+    }
+
+    function logout(ask = true) {
+      const doOut = () => {
+        token = '';
+        currentUser = null;
+        localStorage.removeItem('ksc_token');
+        localStorage.removeItem('ksc_user');
+        document.getElementById('login-screen').classList.remove('hidden');
+        document.getElementById('login-pin').value = '';
+      };
+      if (!ask) return doOut();
+      Swal.fire({
+        title: 'ออกจากระบบ?',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'ออก',
+        cancelButtonText: 'ยกเลิก'
+      }).then(r => { if (r.isConfirmed) doOut(); });
+    }
+
+    function enterApp() {
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('user-display').textContent = `${currentUser?.display_name || 'ผู้ใช้'} (ออก)`;
+      loadProducts();
+    }
 
     // จัดหมวดหมู่อัตโนมัติหากคอลัมน์ K ในชีตยังว่าง
     function inferCategory(p) {
       if (p.category) return p.category;
-      const n = p.name;
+      const n = p.product_name || '';
       if (n.includes('ไพเกน')) return 'ไพเกน';
       if (n.includes('บัลแกเรีย')) return 'บัลแกเรีย';
       if (n.includes('ไฮโปรตีน')) return 'ไฮโปรตีน';
@@ -122,12 +228,32 @@
       return 'อื่นๆ';
     }
 
+    function getUnitPrice(p) {
+      const val = currentTier === 'retail' ? (p.retail || p.price) : p.price;
+      return Number(val) || 0;
+    }
+
+    function changeTier() {
+      currentTier = document.getElementById('tier-select').value;
+      cart.forEach(item => {
+        const prod = allProducts.find(p => p.sku === item.sku);
+        if (prod) item.price = getUnitPrice(prod);
+      });
+      renderProducts();
+      renderCart();
+    }
+
     async function loadProducts() {
+      document.getElementById('product-grid').innerHTML =
+        `<div class="col-span-full text-center py-12 text-gray-400">กำลังโหลดรายการสินค้า...</div>`;
       try {
-        const res = await fetch(`${API_URL}?action=getProducts`);
-        const data = await res.json();
-        if (!data.ok) throw new Error(data.message);
-        allProducts = data.products.map(p => ({ ...p, category: inferCategory(p) }));
+        const list = await apiCall('getProducts');
+        allProducts = list.map(p => ({
+          ...p,
+          stock: Number(p.stock) || 0,
+          min_stock: Number(p.min_stock) || 0,
+          category: inferCategory(p)
+        }));
         document.getElementById('total-count-badge').textContent = `${allProducts.length} รายการ`;
         renderCategoryTabs();
         renderLowStockSummary();
@@ -138,7 +264,7 @@
     }
 
     function getLowStockItems() {
-      return allProducts.filter(p => p.stock <= p.minStock);
+      return allProducts.filter(p => p.stock <= p.min_stock);
     }
 
     function renderLowStockSummary() {
@@ -147,7 +273,7 @@
       const banner = document.getElementById('low-stock-banner');
       if (lowItems.length > 0) {
         banner.classList.remove('hidden');
-        const names = lowItems.slice(0, 3).map(i => `${i.name} (เหลือ ${i.stock})`).join(', ');
+        const names = lowItems.slice(0, 3).map(i => `${i.product_name} (เหลือ ${i.stock})`).join(', ');
         document.getElementById('low-stock-banner-text').textContent =
           `มีสินค้าใกล้หมด/หมด ${lowItems.length} รายการ เช่น ${names}${lowItems.length > 3 ? '...' : ''}`;
       } else {
@@ -172,6 +298,18 @@
       renderProducts();
     }
 
+    function handleBarcodeEnter() {
+      const input = document.getElementById('search-input');
+      const code = input.value.trim();
+      if (!code) return;
+      const exact = allProducts.find(p => p.sku === code);
+      if (exact) {
+        addToCart(exact.sku);
+        input.value = '';
+        renderProducts();
+      }
+    }
+
     function renderProducts() {
       const q = document.getElementById('search-input').value.trim().toLowerCase();
       const stockFilter = document.getElementById('stock-filter').value;
@@ -179,11 +317,11 @@
 
       const filtered = allProducts.filter(p => {
         const matchCat = activeCategory === 'ทั้งหมด' || p.category === activeCategory;
-        const matchQ = !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+        const matchQ = !q || p.product_name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
         const matchStock =
           stockFilter === 'all' ||
           (stockFilter === 'in' && p.stock > 0) ||
-          (stockFilter === 'low' && p.stock <= p.minStock);
+          (stockFilter === 'low' && p.stock <= p.min_stock);
         return matchCat && matchQ && matchStock;
       });
 
@@ -194,20 +332,21 @@
 
       grid.innerHTML = filtered.map(p => {
         const isOut = p.stock <= 0;
-        const isLow = !isOut && p.stock <= p.minStock;
+        const isLow = !isOut && p.stock <= p.min_stock;
         const badgeClass = isOut
           ? 'bg-red-600 text-white'
           : isLow
             ? 'bg-amber-500 text-white'
             : 'bg-green-600 text-white';
-        const badgeText = isOut ? 'หมด (0)' : isLow ? `ใกล้หมด (${p.stock})` : `สต็อก ${p.stock}`;
+        const badgeText = isOut ? `หมด (${p.stock})` : isLow ? `ใกล้หมด (${p.stock})` : `สต็อก ${p.stock}`;
         const ringClass = isOut ? 'border-red-300 opacity-85' : isLow ? 'border-amber-400' : 'border-gray-200';
+        const unitPrice = getUnitPrice(p);
 
         return `
           <div onclick="addToCart('${p.sku}')"
             class="bg-white rounded-xl border ${ringClass} shadow-sm hover:shadow-md active:scale-95 transition cursor-pointer overflow-hidden flex flex-col">
             <div class="relative bg-gray-50 h-32 flex items-center justify-center p-2">
-              <img src="${p.image || FALLBACK_IMG}" alt="${p.name}"
+              <img src="${p.image_url || FALLBACK_IMG}" alt="${p.product_name}"
                 onerror="this.src='${FALLBACK_IMG}'"
                 class="max-h-full max-w-full object-contain" />
               <span class="absolute top-1.5 right-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full shadow ${badgeClass}">
@@ -215,9 +354,9 @@
               </span>
             </div>
             <div class="p-2.5 flex-1 flex flex-col justify-between">
-              <div class="text-xs font-medium text-gray-800 line-clamp-2 leading-snug">${p.name}</div>
+              <div class="text-xs font-medium text-gray-800 line-clamp-2 leading-snug">${p.product_name}</div>
               <div class="mt-2 flex items-center justify-between">
-                <span class="text-sm font-bold text-green-700">฿${p.priceSale.toFixed(2)}</span>
+                <span class="text-sm font-bold text-green-700">฿${unitPrice.toFixed(2)}</span>
                 <span class="text-[10px] text-gray-400">${p.category}</span>
               </div>
             </div>
@@ -229,12 +368,18 @@
     function addToCart(sku) {
       const prod = allProducts.find(p => p.sku === sku);
       if (!prod) return;
-
+      if (prod.stock <= 0) {
+        return Swal.fire({ icon: 'warning', title: 'สินค้าหมดสต็อก', text: prod.product_name, timer: 1400, showConfirmButton: false });
+      }
       const existing = cart.find(c => c.sku === sku);
+      const nextQty = (existing ? existing.qty : 0) + 1;
+      if (nextQty > prod.stock) {
+        return Swal.fire({ icon: 'warning', title: 'สต็อกไม่พอ', text: `${prod.product_name} คงเหลือ ${prod.stock}`, timer: 1400, showConfirmButton: false });
+      }
       if (existing) {
-        existing.qty += 1;
+        existing.qty = nextQty;
       } else {
-        cart.push({ sku: prod.sku, name: prod.name, price: prod.priceSale, qty: 1 });
+        cart.push({ sku: prod.sku, name: prod.product_name, price: getUnitPrice(prod), qty: 1 });
       }
       renderCart();
     }
@@ -242,7 +387,12 @@
     function updateQty(sku, delta) {
       const idx = cart.findIndex(c => c.sku === sku);
       if (idx === -1) return;
-      cart[idx].qty += delta;
+      const prod = allProducts.find(p => p.sku === sku);
+      const nextQty = cart[idx].qty + delta;
+      if (prod && nextQty > prod.stock) {
+        return Swal.fire({ icon: 'warning', title: 'สต็อกไม่พอ', text: `คงเหลือ ${prod.stock}`, timer: 1200, showConfirmButton: false });
+      }
+      cart[idx].qty = nextQty;
       if (cart[idx].qty <= 0) cart.splice(idx, 1);
       renderCart();
     }
@@ -282,7 +432,7 @@
     function openMobileCart() {
       if (!cart.length) return Swal.fire('ตะกร้าว่าง', 'กรุณาเลือกสินค้าก่อนครับ', 'info');
       const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
-      const listHtml = cart.map(i => `<div class="flex justify-between text-sm py-1 border-b"><span>${i.name} x${i.qty}</span><b>฿${(i.price*i.qty).toFixed(2)}</b></div>`).join('');
+      const listHtml = cart.map(i => `<div class="flex justify-between text-sm py-1 border-b"><span>${i.name} x${i.qty}</span><b>฿${(i.price * i.qty).toFixed(2)}</b></div>`).join('');
       Swal.fire({
         title: 'สรุปรายการขาย',
         html: `<div class="text-left max-h-60 overflow-y-auto">${listHtml}</div><div class="mt-3 text-right font-bold text-lg text-green-600">รวม ฿${total.toFixed(2)}</div>`,
@@ -293,36 +443,45 @@
       }).then(res => { if (res.isConfirmed) checkout(); });
     }
 
+    function makeSaleId() {
+      return 'S' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
+    }
+
     async function checkout() {
       if (!cart.length) return Swal.fire('ยังไม่มีสินค้าในตะกร้า', '', 'warning');
 
       Swal.fire({ title: 'กำลังบันทึกการขายและตัดสต็อก...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
       try {
-        const res = await fetch(API_URL, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'checkout', items: cart, username: 'pos' })
+        const saleId = makeSaleId();
+        const note = (document.getElementById('sale-note')?.value || '').trim();
+        const data = await apiCall('sell', {
+          sale_id: saleId,
+          tier: currentTier,
+          customer_id: 'C001',
+          note: note,
+          items: cart.map(i => ({ sku: i.sku, qty: i.qty }))
         });
-        const data = await res.json();
-        if (!data.ok) throw new Error(data.message);
 
         cart = [];
+        if (document.getElementById('sale-note')) document.getElementById('sale-note').value = '';
         renderCart();
         await loadProducts();
 
         // แจ้งเตือนทันทีหากมีสินค้าที่เพิ่งตัดสต็อกแล้วต่ำกว่าเกณฑ์
-        if (data.lowStockAlerts && data.lowStockAlerts.length > 0) {
-          const alertList = data.lowStockAlerts
-            .map(a => `• ${a.name}: คงเหลือ <b>${a.stock}</b> (ขั้นต่ำ ${a.minStock})`)
+        const alerts = data.low_stock_alerts || [];
+        if (alerts.length > 0) {
+          const alertList = alerts
+            .map(a => `• ${a.product_name}: คงเหลือ <b>${a.stock}</b> (ขั้นต่ำ ${a.min_stock})`)
             .join('<br>');
           Swal.fire({
             icon: 'warning',
-            title: `บันทึกบิล ${data.saleId} สำเร็จ (มีสินค้าสต็อกต่ำ!)`,
+            title: `บันทึกบิล ${data.sale_id} สำเร็จ (สต็อกต่ำ!)`,
             html: `<div class="text-left text-sm">${alertList}</div>`,
             confirmButtonText: 'รับทราบ'
           });
         } else {
-          Swal.fire({ icon: 'success', title: `บันทึกบิล ${data.saleId} สำเร็จ`, timer: 1800, showConfirmButton: false });
+          Swal.fire({ icon: 'success', title: `บันทึกบิล ${data.sale_id} สำเร็จ`, text: `ยอดรวม ฿${Number(data.total || 0).toFixed(2)}`, timer: 1800, showConfirmButton: false });
         }
       } catch (err) {
         Swal.fire('เกิดข้อผิดพลาด', err.message, 'error');
@@ -337,15 +496,15 @@
       const rows = lowItems.map(p => `
         <div class="flex items-center justify-between py-2 border-b text-left text-xs">
           <div class="flex items-center gap-2">
-            <img src="${p.image || FALLBACK_IMG}" onerror="this.src='${FALLBACK_IMG}'" class="w-8 h-8 object-contain rounded bg-gray-50" />
+            <img src="${p.image_url || FALLBACK_IMG}" onerror="this.src='${FALLBACK_IMG}'" class="w-8 h-8 object-contain rounded bg-gray-50" />
             <div>
-              <div class="font-semibold text-gray-800">${p.name}</div>
+              <div class="font-semibold text-gray-800">${p.product_name}</div>
               <div class="text-gray-400">${p.sku}</div>
             </div>
           </div>
           <div class="text-right shrink-0">
             <span class="px-2 py-0.5 rounded-full font-bold ${p.stock <= 0 ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}">
-              เหลือ ${p.stock} / ขั้นต่ำ ${p.minStock}
+              เหลือ ${p.stock} / ขั้นต่ำ ${p.min_stock}
             </span>
           </div>
         </div>
@@ -359,7 +518,10 @@
       });
     }
 
-    loadProducts();
+    // เริ่มต้นระบบ
+    if (token && currentUser) {
+      enterApp();
+    }
   </script>
 </body>
 </html>
